@@ -6,9 +6,10 @@ msbuild native\softcam.sln /p:Configuration=Release /p:Platform=x64 /t:softcam |
 msbuild native\examples\softcam_installer\softcam_installer.sln /p:Configuration=Release /p:Platform=x64 || exit /b 1
 python -m venv .venv || exit /b 1
 call .venv\Scripts\activate.bat
-python -m pip install numpy pillow opencv-python cv2-enumerate-cameras pyinstaller || exit /b 1
+python -m pip install "numpy<2" pillow opencv-contrib-python==4.11.0.86 mediapipe==0.10.21 cv2-enumerate-cameras pyinstaller || exit /b 1
+python -c "import mediapipe as mp,numpy as np; m=mp.solutions.selfie_segmentation.SelfieSegmentation(model_selection=1); m.process(np.zeros((288,512,3),dtype=np.uint8)); m.close()" || exit /b 1
 python cam.py --test || exit /b 1
-python -m PyInstaller --collect-all cv2_enumerate_cameras --clean --noconfirm --onefile --windowed --name GersonCam cam.py || exit /b 1
+python -m PyInstaller --collect-data mediapipe --collect-all cv2_enumerate_cameras --clean --noconfirm --onefile --windowed --name GersonCam cam.py || exit /b 1
 copy /y native\dist\bin\x64\softcam.dll dist\ || exit /b 1
 copy /y native\examples\softcam_installer\x64\Release\softcam_installer.exe dist\ || exit /b 1
 copy /y native\LICENSE* dist\
