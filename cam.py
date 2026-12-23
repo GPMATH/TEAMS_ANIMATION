@@ -118,6 +118,71 @@ if __name__=='__main__' and '--test' in sys.argv:
             assert render(sky,m,t).size==(W,H)
     sys.exit()
 
+def user_camera(remove):
+    """Use only the current user's DirectShow catalog, without replacing existing entries."""
+    import winreg as reg
+    import cv2
+    from cv2_enumerate_cameras import enumerate_cameras
+    dll = Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve().with_name('softcam.dll')
+    clsid = '{AEF3B972-5FA5-4647-9571-358EB472BC9E}'
+    category = '{860BB310-5D01-11D0-BD3B-00A0C911CE86}'
+    base = 'Software\\Classes\\CLSID\\'
+    source = base + clsid
+    server = source + '\\InprocServer32'
+    device = base + category + '\\Instance\\' + clsid
+    name = 'Gerson Cam'
+    user = reg.HKEY_CURRENT_USER
+    def exists(root, path):
+        try:
+            with reg.OpenKey(root,path):
+                return True
+        except FileNotFoundError:
+            return False
+    def visible():
+        return any(c.name == name for c in enumerate_cameras(cv2.CAP_DSHOW))
+    if remove:
+        for path in (device,server,source):
+            if exists(user,path):
+                with reg.OpenKey(user,path) as key:
+                    if reg.QueryValueEx(key,'GersonCamOwner')[0] != str(dll):
+                        raise RuntimeError('Registration belongs to another installation.')
+        for path in (device,server,source):
+            if exists(user,path):
+                reg.DeleteKey(user,path)
+        return 'Per-user camera entries removed.'
+    if not dll.is_file():
+        raise FileNotFoundError(str(dll))
+    if any(exists(root,p) for root in (reg.HKEY_LOCAL_MACHINE,user) for p in (source,device)):
+        raise RuntimeError('Existing Softcam registration found. No changes made.')
+    if visible():
+        raise RuntimeError('Gerson Cam already exists. No changes made.')
+    created = []
+    try:
+        for path,values in [
+            (source,{'':name}),
+            (server,{'':str(dll),'ThreadingModel':'Both'}),
+            (device,{'FriendlyName':name,'CLSID':clsid})]:
+            with reg.CreateKeyEx(user,path,0,reg.KEY_WRITE) as key:
+                created.append(path)
+                for k,v in dict(values,GersonCamOwner=str(dll)).items():
+                    reg.SetValueEx(key,k,0,reg.REG_SZ,v)
+        if not visible():
+            raise RuntimeError('DirectShow did not list Gerson Cam. Per-user registration unsupported here.')
+    except Exception:
+        for path in reversed(created):
+            reg.DeleteKey(user,path)
+        raise
+    return 'DirectShow lists Gerson Cam. Start output, restart Teams and check its camera list.'
+
+if __name__ == '__main__' and sys.argv[1:2] in (['--register-user'], ['--unregister-user']):
+    from tkinter import messagebox
+    try:
+        messagebox.showinfo('Gerson Cam',user_camera(sys.argv[1]=='--unregister-user'))
+    except Exception as exc:
+        messagebox.showerror('Gerson Cam',str(exc))
+        sys.exit(1)
+    sys.exit()
+
 class Camera:
     def __init__(self):
         folder=Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve().parent
