@@ -209,23 +209,40 @@ def user_camera(remove):
     if not dll.is_file():
         raise FileNotFoundError(str(dll))
     if all(exists(user,p) for p in (source,server,device)) and not exists(reg.HKEY_LOCAL_MACHINE,source):
-        for p in (source,server,device):
+        from tkinter import messagebox
+        def read(p,k):
             with reg.OpenKey(user,p) as key:
-                owner=Path(reg.QueryValueEx(key,'GersonCamOwner')[0])
-                if owner != dll:
-                    raise RuntimeError(f'Previous camera folder: {owner.parent}. Run unregister.cmd there first, then register.cmd here.')
-        with reg.OpenKey(user,server) as key:
-            if Path(reg.QueryValueEx(key,'')[0]) != dll:
-                raise RuntimeError('Unexpected camera DLL path. No changes made.')
-        with reg.OpenKey(user,device,0,reg.KEY_READ | reg.KEY_SET_VALUE) as key:
-            old=reg.QueryValueEx(key,'FriendlyName')[0]
-            reg.SetValueEx(key,'FriendlyName',0,reg.REG_SZ,name)
-            try:
-                if not visible():
-                    raise RuntimeError('Camera name unavailable. Restoring previous name.')
-            except Exception:
-                reg.SetValueEx(key,'FriendlyName',0,reg.REG_SZ,old)
-                raise
+                return reg.QueryValueEx(key,k)[0]
+        def write(p,k,v):
+            with reg.OpenKey(user,p,0,reg.KEY_SET_VALUE) as key:
+                reg.SetValueEx(key,k,0,reg.REG_SZ,v)
+        old=Path(read(server,''))
+        if (not old.is_absolute() or old.name.lower()!='softcam.dll'
+                or read(device,'CLSID').upper()!=clsid
+                or read(device,'FriendlyName') not in ('Gerson Cam',name)
+                or any(Path(read(p,'GersonCamOwner'))!=old for p in (source,server,device))):
+            raise RuntimeError('Unexpected camera registration. No changes made.')
+        changes=[]
+        if old!=dll:
+            if old.exists():
+                raise RuntimeError(f'Run unregister.cmd in {old.parent} first.')
+            if not messagebox.askyesno('Repair camera',f'Previous DLL missing:\\n{old}\\n\\nUse this copy instead?\\n{dll}'):
+                return 'No changes made.'
+            changes=[(p,'GersonCamOwner',str(dll)) for p in (source,server,device)]
+            changes.append((server,'',str(dll)))
+        changes.append((device,'FriendlyName',name))
+        undo=[]
+        try:
+            for p,k,v in changes:
+                previous=read(p,k)
+                write(p,k,v)
+                undo.append((p,k,previous))
+            if not visible():
+                raise RuntimeError('DirectShow could not list the camera.')
+        except Exception:
+            for p,k,v in reversed(undo):
+                write(p,k,v)
+            raise
         return f'Camera listed as {name}. Start output before opening Teams.'
     if any(exists(root,p) for root in (reg.HKEY_LOCAL_MACHINE,user) for p in (source,device)):
         raise RuntimeError('Existing Softcam registration found. No changes made.')
