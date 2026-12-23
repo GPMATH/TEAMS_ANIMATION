@@ -186,7 +186,7 @@ def user_camera(remove):
     source = base + clsid
     server = source + '\\InprocServer32'
     device = base + category + '\\Instance\\' + clsid
-    name = 'Gerson Cam'
+    name = 'camgersonworking'
     user = reg.HKEY_CURRENT_USER
     def exists(root, path):
         try:
@@ -208,10 +208,29 @@ def user_camera(remove):
         return 'Per-user camera entries removed.'
     if not dll.is_file():
         raise FileNotFoundError(str(dll))
+    if all(exists(user,p) for p in (source,server,device)) and not exists(reg.HKEY_LOCAL_MACHINE,source):
+        for p in (source,server,device):
+            with reg.OpenKey(user,p) as key:
+                owner=Path(reg.QueryValueEx(key,'GersonCamOwner')[0])
+                if owner != dll:
+                    raise RuntimeError(f'Previous camera folder: {owner.parent}. Run unregister.cmd there first, then register.cmd here.')
+        with reg.OpenKey(user,server) as key:
+            if Path(reg.QueryValueEx(key,'')[0]) != dll:
+                raise RuntimeError('Unexpected camera DLL path. No changes made.')
+        with reg.OpenKey(user,device,0,reg.KEY_READ | reg.KEY_SET_VALUE) as key:
+            old=reg.QueryValueEx(key,'FriendlyName')[0]
+            reg.SetValueEx(key,'FriendlyName',0,reg.REG_SZ,name)
+            try:
+                if not visible():
+                    raise RuntimeError('Camera name unavailable. Restoring previous name.')
+            except Exception:
+                reg.SetValueEx(key,'FriendlyName',0,reg.REG_SZ,old)
+                raise
+        return f'Camera listed as {name}. Start output before opening Teams.'
     if any(exists(root,p) for root in (reg.HKEY_LOCAL_MACHINE,user) for p in (source,device)):
         raise RuntimeError('Existing Softcam registration found. No changes made.')
     if visible():
-        raise RuntimeError('Gerson Cam already exists. No changes made.')
+        raise RuntimeError('camgersonworking already exists. No changes made.')
     created = []
     try:
         for path,values in [
@@ -223,19 +242,19 @@ def user_camera(remove):
                 for k,v in dict(values,GersonCamOwner=str(dll)).items():
                     reg.SetValueEx(key,k,0,reg.REG_SZ,v)
         if not visible():
-            raise RuntimeError('DirectShow did not list Gerson Cam. Per-user registration unsupported here.')
+            raise RuntimeError('DirectShow did not list camgersonworking. Per-user registration unsupported here.')
     except Exception:
         for path in reversed(created):
             reg.DeleteKey(user,path)
         raise
-    return 'DirectShow lists Gerson Cam. Start output, restart Teams and check its camera list.'
+    return 'DirectShow lists camgersonworking. Start output, restart Teams and check its camera list.'
 
 if __name__ == '__main__' and sys.argv[1:2] in (['--register-user'], ['--unregister-user']):
     from tkinter import messagebox
     try:
-        messagebox.showinfo('Gerson Cam',user_camera(sys.argv[1]=='--unregister-user'))
+        messagebox.showinfo('camgersonworking',user_camera(sys.argv[1]=='--unregister-user'))
     except Exception as exc:
-        messagebox.showerror('Gerson Cam',str(exc))
+        messagebox.showerror('camgersonworking',str(exc))
         sys.exit(1)
     sys.exit()
 
@@ -261,7 +280,7 @@ def main():
     from tkinter import messagebox
     from PIL import ImageTk
     root=tk.Tk()
-    root.title('Gerson Cam')
+    root.title('camgersonworking')
     root.configure(bg='#10152a')
     preview=tk.Label(root,bd=0)
     preview.pack()
@@ -304,7 +323,14 @@ def main():
     try:
         if not demo:
             import cv2
-            cap=cv2.VideoCapture(int(sys.argv[1]) if len(sys.argv)>1 else 0,cv2.CAP_DSHOW)
+            from cv2_enumerate_cameras import enumerate_cameras
+            outputs={'gerson cam','camgersonworking','directshow softcam'}
+            inputs=[c for c in enumerate_cameras(cv2.CAP_DSHOW) if c.name.casefold() not in outputs]
+            if not inputs:
+                messagebox.showerror('Webcam','No input webcam found. Connect a physical webcam and restart.')
+                return
+            index=int(sys.argv[1]) if len(sys.argv)>1 else inputs[0].index
+            cap=cv2.VideoCapture(index,cv2.CAP_DSHOW)
             cap.set(3,1280)
             cap.set(4,720)
             import mediapipe as mp
