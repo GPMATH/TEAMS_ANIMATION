@@ -17,18 +17,56 @@ stars = ImageDraw.Draw(sky)
 for x,y,z in flakes:
     stars.ellipse((x*W,y*H,x*W+2*z,y*H+2*z),fill='white')
 
-def render(frame,mode,t):
+def ease(x):
+    x=max(0,min(1,x))
+    return x*x*(3-2*x)
+
+def isolate(frame,model,plate):
+    import cv2
+    rgb=np.asarray(frame)
+    prob=model.process(cv2.resize(rgb,(512,288))).segmentation_mask
+    mask=(prob>.52).astype(np.uint8)
+    n,ids,stats,_=cv2.connectedComponentsWithStats(mask)
+    if n<2:
+        return None
+    k=1+np.argmax(stats[1:,4])
+    if not .025 < stats[k,4]/mask.size < .91:
+        return None
+    alpha=np.clip((prob-.25)*2,0,1)*cv2.dilate((ids==k).astype(np.uint8),np.ones((7,7),np.uint8))
+    alpha=cv2.GaussianBlur(cv2.resize(alpha,(W,H)),(7,7),1.6)
+    if plate is None:
+        hole=cv2.dilate((prob>.18).astype(np.uint8),np.ones((19,19),np.uint8))
+        fill=cv2.inpaint(cv2.resize(rgb,(256,144)),cv2.resize(hole,(256,144)),3,cv2.INPAINT_TELEA)
+        plate=Image.fromarray(cv2.resize(fill,(W,H)))
+    matte=Image.fromarray((alpha*255).astype('uint8'))
+    person=frame.convert('RGBA')
+    person.putalpha(matte)
+    return plate,person.crop(matte.getbbox()),matte.getbbox()
+
+def render(frame,mode,t,subject=None):
     if not mode or t>=11:
         return frame
-    u=min(1,max(0,(t-3)/2.3))
-    out=Image.blend(frame,sky,u)
-    if u:
-        w=max(1,int(W*(1-u*u)))
-        h=max(1,int(H*(1-u*u)))
-        if u<1:
-            out=sky.copy()
-            tile=frame.resize((w,h))
-            out.paste(tile,((W-w)//2,int((H-h)*(.12 if mode==2 else .5)-u**3*H)))
+    u=ease((t-2.6)/1.45)
+    x0,y0=425,130
+    if subject:
+        room,person,(left,top,right,bottom)=subject
+        x0=(left+right)//2-55
+        y0=max(95,top-52)
+    x=int(-380+(x0+380)*ease(t/2.5)+(1160-x0)*ease((t-4)/1.25))
+    y=int(y0+18*sin(t*4)*(1-u)-u*(y0-94)+10*sin(t*6)*u)
+    if t>=5.35:
+        x=int(-350+310*(t-5.35))
+        y=int(349+9*sin(t*4))
+    out=(room if subject and t>=2.6 else frame).copy()
+    if t>5:
+        out=Image.blend(out,sky,ease((t-5)/.35))
+    def carry(cx,cy,height):
+        if not subject:
+            return
+        scale=1-u+u*min(height/person.height,200/person.width)
+        w,h=max(1,round(person.width*scale)),max(1,round(person.height*scale))
+        patch=person.resize((w,h),Image.Resampling.BILINEAR)
+        out.paste(patch,(round(left*(1-u)+(cx-w/2)*u),round(top*(1-u)+cy*u)),patch)
     d=ImageDraw.Draw(out)
     def dot(x,y,r,c):
         d.ellipse((x-r,y-r,x+r,y+r),fill=c)
@@ -36,7 +74,8 @@ def render(frame,mode,t):
         d.text((480,205),a,font=big,anchor='mm',fill=gold,stroke_width=3,stroke_fill='#151638')
         d.text((480,264),b,font=small,anchor='mm',fill='white',stroke_width=2,stroke_fill='#151638')
     if mode==1:
-        if t>5:
+        sled_x=x
+        if t>=5.35:
             dot(805,95,51,'#fff6ce')
             for i in range(3):
                 d.ellipse((-330+i*470,390+i*26,830+i*470,800),fill=['#98bbeb','#cfe6ff','white'][i])
@@ -51,8 +90,20 @@ def render(frame,mode,t):
                         dot(x+(k-2)*a*.31,b-20+7*sin(k),4,[red,gold,mint][(k+j+int(t*2))%3])
                 dot(x,y-209,8,gold)
             label('NORTH POLE','Reassigned to the cookie quality team')
-        x=int(-410+((t%5.35)/5.35)*1550)
-        y=int(105+32*sin(t*3)+(230 if t>=5.35 else 0))
+        x=sled_x
+        if subject and t>=2.6:
+            swing=16*sin(t*5)*u
+            carry(x+55+swing,y+81,85 if t>=5.35 else 115)
+            grip=(x+55+swing)*u+(1-u)*(left+right)/2
+            gy=(y+88)*u+(1-u)*(top+10)
+            for side in (-1,1):
+                hand=(int(grip+side*min(28,person.width*.1)),int(gy))
+                d.line([(x+55+side*29,y+12),hand],gold,5)
+                dot(*hand,10,red)
+                dot(*hand,6,'white')
+            for j in range(32):
+                a=j*2.4+t*3
+                dot(grip+cos(a)*(55+j*2),gy+sin(a)*(45+j*2),j%3+1,gold)
         for i in range(60):
             dot(x-i*3,y+22+sin(i*4+t*7)*i*.48,1+i%3,gold)
         d.line([(x,y+8),(x+307,y-9)],gold,3)
@@ -82,6 +133,8 @@ def render(frame,mode,t):
     elif mode==2:
         x=480+340*cos(min(t,3)*pi/6) if t<3 else 480+25*sin(t*3)
         y=73+12*sin(t*4)
+        if 2.6<=t<5:
+            carry(x,y+15-250*ease((t-4)/.8),80)
         if 1<t<5.4:
             ImageDraw.Draw(out,'RGBA').polygon([(x-48,y),(x+48,y),(850,H),(110,H)],fill=(64,255,190,92))
             for i in range(15):
@@ -102,6 +155,8 @@ def render(frame,mode,t):
             label('IN ORBIT','Excellent view. Questionable Wi-Fi.')
         x=775 if t<5 else 480+310*sin(t*2)
         y=420-510*min(1,t/5)**3 if t<5 else 380+60*cos(t*2)
+        if 2.6<=t<5:
+            carry(x,y-142,90)
         for i in range(38):
             dot(x+sin(i*7+t*6)*i*.77,y+45+i*5,18-i*.42,['#ff7825',gold,'white'][i%3])
         d.polygon([(x-50,y+57),(x,y-47),(x+50,y+57)],fill=red)
@@ -115,7 +170,8 @@ def render(frame,mode,t):
 if __name__=='__main__' and '--test' in sys.argv:
     for m in (1,2,3):
         for t in (0,2,3.8,5.2,6,9,10.5,11):
-            assert render(sky,m,t).size==(W,H)
+            sample=(sky,Image.new('RGBA',(230,410),'red'),(365,130,595,540))
+            assert render(sky,m,t,sample).size==(W,H)
     sys.exit()
 
 def user_camera(remove):
@@ -214,8 +270,19 @@ def main():
     cap=cam=None
     mode=0
     start=0
+    plate=subject=model=None
+    capture=0
+    note=''
+    def background(event):
+        nonlocal capture,mode
+        mode=0
+        capture=time.monotonic()+4
+    root.bind('b',background)
     def select(i):
-        nonlocal mode,start
+        nonlocal mode,start,subject,capture,note
+        capture=0
+        subject=None
+        note=''
         mode,start=i,time.monotonic()
     def toggle():
         nonlocal cam
@@ -240,7 +307,10 @@ def main():
             cap=cv2.VideoCapture(int(sys.argv[1]) if len(sys.argv)>1 else 0,cv2.CAP_DSHOW)
             cap.set(3,1280)
             cap.set(4,720)
+            import mediapipe as mp
+            model=mp.solutions.selfie_segmentation.SelfieSegmentation(model_selection=1)
         def tick():
+            nonlocal capture,plate,subject,note
             now=time.monotonic()
             if demo:
                 frame=Image.new('RGB',(W,H),'#293458')
@@ -252,16 +322,29 @@ def main():
                     root.destroy()
                     return
                 frame=ImageOps.fit(Image.fromarray(cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB)),(W,H))
-            img=render(frame,mode,now-start)
+            if capture:
+                note=f'Step out of view for {int(capture-now)+1}s'
+                if now>=capture:
+                    plate=frame.copy()
+                    capture=0
+                    note='Room captured'
+            elapsed=now-start
+            if mode and 2.6<=elapsed<5 and subject is None and not note and model:
+                subject=isolate(frame,model,plate)
+                if subject is None:
+                    note='No clear silhouette. Try again facing the camera.'
+            img=render(frame,mode,elapsed,subject)
             if cam:
                 cam.send(img)
-            status.config(text=('OUTPUT ON' if cam else 'Preview only')+('   /   Demo' if demo else '')+'   /   0 returns to live')
+            status.config(text=('OUTPUT ON' if cam else 'Preview only')+('   /   Demo' if demo else '')+'   /   '+(note or 'B captures empty room   /   0 live'))
             preview.image=ImageTk.PhotoImage(img.resize((800,450)))
             preview.configure(image=preview.image)
             root.after(max(1,33-int(1000*(time.monotonic()-now))),tick)
         root.after(0,tick)
         root.mainloop()
     finally:
+        if model:
+            model.close()
         if cap is not None:
             cap.release()
         if cam:
