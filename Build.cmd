@@ -6,12 +6,13 @@ msbuild native\softcam.sln /p:Configuration=Release /p:Platform=x64 /t:softcam |
 msbuild native\examples\softcam_installer\softcam_installer.sln /p:Configuration=Release /p:Platform=x64 || exit /b 1
 python -m venv .venv || exit /b 1
 call .venv\Scripts\activate.bat
-python -m pip install numpy pillow opencv-python pyinstaller || exit /b 1
+python -m pip install numpy pillow opencv-python cv2-enumerate-cameras pyinstaller || exit /b 1
 python cam.py --test || exit /b 1
-python -m PyInstaller --clean --noconfirm --onefile --windowed --name GersonCam cam.py || exit /b 1
+python -m PyInstaller --collect-all cv2_enumerate_cameras --clean --noconfirm --onefile --windowed --name GersonCam cam.py || exit /b 1
 copy /y native\dist\bin\x64\softcam.dll dist\ || exit /b 1
 copy /y native\examples\softcam_installer\x64\Release\softcam_installer.exe dist\ || exit /b 1
 copy /y native\LICENSE* dist\
 copy /y README.md dist\
-for %%a in (register unregister) do echo @"%%~dp0softcam_installer.exe" %%a "%%~dp0softcam.dll" > dist\%%a.cmd
+for %%a in (register unregister) do echo @"%%~dp0GersonCam.exe" --%%a-user > dist\%%a.cmd
+for %%a in (register unregister) do echo @"%%~dp0softcam_installer.exe" %%a "%%~dp0softcam.dll" > dist\%%a-admin.cmd
 echo @start "" "%%~dp0GersonCam.exe" --demo > dist\Demo.cmd
